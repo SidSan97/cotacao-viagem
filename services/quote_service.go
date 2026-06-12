@@ -172,12 +172,12 @@ func applySportsAdventureAddon(
 	warnings []string,
 ) (float64, []string) {
 
-	if !slices.Contains(addonsRequested, "esportes_aventura") {
+	if !slices.Contains(addonsRequested, "ESPORTES_AVENTURA") {
 		return subTotal, warnings
 	}
 
 	if age < esportesMinAge || age > esportesMaxAge {
-		warnings = append(warnings, fmt.Sprintf("ESPORTE_AVENTURA não aplicado para %s: fora da faixa etária permitida (%d-%d)", name, esportesMinAge, esportesMaxAge))
+		warnings = append(warnings, fmt.Sprintf("ESPORTES_AVENTURA não aplicado para %s: fora da faixa etária permitida (%d-%d)", name, esportesMinAge, esportesMaxAge))
 		return subTotal, warnings
 	}
 
