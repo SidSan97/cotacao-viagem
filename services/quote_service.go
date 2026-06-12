@@ -44,6 +44,9 @@ type CotacaoResponse struct {
 }
 
 func CalculateQuote(request models.CotacaoRequest) (CotacaoResponse, error) {
+	if err := ValidateRequest(request); err != nil {
+		return CotacaoResponse{}, err
+	}
 
 	diasCobrados, err := calculateChargedDays(request.DataInicio, request.DataFim)
 	if err != nil {
@@ -84,14 +87,18 @@ func CalculateQuote(request models.CotacaoRequest) (CotacaoResponse, error) {
 }
 
 func calculateChargedDays(dataInicio string, dataFim string) (int, error) {
-	inicio, err := time.Parse("2006-01-02", dataInicio)
+	inicio, err := time.Parse(dateLayout, dataInicio)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("data_inicio inválida: use o formato YYYY-MM-DD")
 	}
 
-	fim, err := time.Parse("2006-01-02", dataFim)
+	fim, err := time.Parse(dateLayout, dataFim)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("data_fim inválida: use o formato YYYY-MM-DD")
+	}
+
+	if fim.Before(inicio) {
+		return 0, fmt.Errorf("data_fim deve ser igual ou posterior a data_inicio")
 	}
 
 	dias := int(fim.Sub(inicio).Hours()/24) + 1

@@ -15,7 +15,8 @@ cotacao-viagem/
 ├── handlers/
 │   └── quote_handler.go    # Handler HTTP da rota de cotação
 ├── services/
-│   └── quote_service.go    # Regras de negócio e cálculo da cotação
+│   ├── quote_service.go    # Regras de negócio e cálculo da cotação
+│   └── validation.go       # Validação de destino, datas e adicionais
 ├── models/
 │   └── cotacao.go          # Estruturas de request (entrada da API)
 ├── go.mod
@@ -41,7 +42,7 @@ cotacao-viagem/
 | `AMERICAS`| 16,00              |
 | `EUROPA`  | 22,00              |
 
-> Destinos fora dessa lista resultam em tarifa diária `0`.
+Destinos fora dessa lista retornam **400 Bad Request**.
 
 ### Dias cobrados
 
@@ -168,7 +169,16 @@ Calcula a cotação de seguro viagem.
 
 #### Response `400 Bad Request`
 
-Retornado quando o JSON é inválido ou as datas estão em formato incorreto:
+Retornado quando o JSON é inválido ou os dados não passam na validação:
+
+| Situação | Exemplo de mensagem |
+|----------|---------------------|
+| Destino inválido | `destino inválido: deve ser AMERICAS, EUROPA, NACIONAL` |
+| Data com formato incorreto | `data_inicio inválida: use o formato YYYY-MM-DD` |
+| `data_fim` anterior a `data_inicio` | `data_fim deve ser igual ou posterior a data_inicio` |
+| Data de nascimento inválida | `data_nascimento inválida para Maria: use o formato YYYY-MM-DD` |
+| Nascimento após início da viagem | `data_nascimento inválida para Maria: não pode ser posterior à data de início da viagem` |
+| Adicional desconhecido | `adicional inválido para Maria: SKI. Valores permitidos: BAGAGEM, ESPORTES_AVENTURA` |
 
 ```json
 {
