@@ -22,6 +22,12 @@ func Calculate(c *gin.Context) {
 		return
 	}
 
-	fmt.Printf("request recebida: %+v\n", request)
+	quoteID, err := quoteRepo.Save(request, data)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"erro": "falha ao salvar cotação"})
+		return
+	}
+
+	fmt.Printf("cotação %d salva: %+v\n", quoteID, request)
 	c.JSON(http.StatusOK, data)
 }
