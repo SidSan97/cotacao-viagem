@@ -1,36 +1,50 @@
 # Cotação de Viagem
 
-API REST em Go para cálculo de cotações de seguro viagem. O serviço recebe dados da viagem e dos viajantes, aplica regras de tarifação por destino, idade, adicionais e desconto de grupo, e retorna o valor detalhado da cotação.
+API REST em Go para cálculo de cotações de seguro viagem. O serviço recebe dados da viagem e dos viajantes, aplica regras de tarifação por destino, idade, adicionais e desconto de grupo, retorna o valor detalhado da cotação e **persiste cada cotação calculada em SQLite**.
 
 ## Tecnologias
 
 - **Go** 1.26+
 - **Gin** — framework HTTP para roteamento e serialização JSON
+- **SQLite** — persistência local das cotações (`modernc.org/sqlite`, driver puro Go)
+- **golang-migrate** — versionamento e execução das migrations do banco
 
 ## Estrutura do projeto
 
 ```
 cotacao-viagem/
-├── main.go                 # Ponto de entrada e configuração do servidor
+├── main.go                 # Ponto de entrada: banco, migrations e servidor HTTP
+├── database/
+│   └── database.go         # Conexão SQLite e execução das migrations
 ├── handlers/
-│   └── quote_handler.go    # Handler HTTP da rota de cotação
+│   ├── quote_handler.go    # Handler HTTP da rota de cotação
+│   └── deps.go             # Injeção do repositório
+├── repositories/
+│   └── quoteRepository.go  # Persistência das cotações no banco
 ├── services/
 │   ├── quote_service.go    # Regras de negócio e cálculo da cotação
 │   └── validation.go       # Validação de destino, datas e adicionais
 ├── models/
 │   └── cotacao.go          # Estruturas de request (entrada da API)
+├── migrations/
+│   ├── 000001_create_quotes_table.up.sql
+│   └── 000001_create_quotes_table.down.sql
+├── data/
+│   └── cotacao.db          # Banco SQLite (gerado em runtime, ignorado pelo Git)
 ├── go.mod
 └── go.sum
 ```
 
 ### Responsabilidades
 
-| Camada    | Arquivo              | Função                                              |
-|-----------|----------------------|-----------------------------------------------------|
-| `main`    | `main.go`            | Inicializa o Gin e expõe o servidor na porta `8080` |
-| `handlers`| `quote_handler.go`   | Valida o JSON de entrada e delega ao serviço      |
-| `services`| `quote_service.go`   | Calcula dias, tarifas, adicionais e descontos      |
-| `models`  | `cotacao.go`         | Define `CotacaoRequest` e `Viajante`              |
+| Camada         | Arquivo                | Função                                                       |
+|----------------|------------------------|--------------------------------------------------------------|
+| `main`         | `main.go`              | Abre o banco, roda migrations, injeta dependências e sobe o servidor na porta `8080` |
+| `database`     | `database.go`          | Conexão com SQLite e aplicação das migrations na inicialização |
+| `handlers`     | `quote_handler.go`     | Valida o JSON, calcula a cotação e persiste o resultado      |
+| `repositories` | `quoteRepository.go`   | Insere cotação, viajantes, adicionais e avisos em transação  |
+| `services`     | `quote_service.go`     | Calcula dias, tarifas, adicionais e descontos                |
+| `models`       | `cotacao.go`           | Define `CotacaoRequest` e `Viajante`                         |
 
 ## Regras de negócio
 
@@ -88,11 +102,37 @@ total_final = subtotal_bruto - (subtotal_bruto × desconto_grupo% / 100)
 
 Valores monetários são arredondados para 2 casas decimais.
 
+## Persistência de dados
+
+Toda cotação calculada com sucesso é salva automaticamente em `data/cotacao.db`. Na subida da aplicação, as migrations em `migrations/` são aplicadas antes de aceitar requisições.
+
+### Schema (migration `000001`)
+
+| Tabela                  | Conteúdo                                              |
+|-------------------------|-------------------------------------------------------|
+| `quotes`                | Dados gerais: destino, datas, dias cobrados, desconto e total |
+| `quote_travelers`       | Viajantes da cotação: nome, nascimento, idade e subtotais |
+| `quote_traveler_addons` | Adicionais efetivamente aplicados por viajante        |
+| `quote_warnings`        | Avisos gerados no cálculo (ex.: adicional não aplicado) |
+
+A inserção ocorre em **transação**: se qualquer registro falhar, nada é gravado.
+
+### Migrations via CLI (opcional)
+
+Com o [golang-migrate](https://github.com/golang-migrate/migrate) instalado:
+
+```bash
+migrate -path migrations -database "sqlite3://data/cotacao.db" up
+migrate -path migrations -database "sqlite3://data/cotacao.db" down
+```
+
+> Na execução normal (`go run .` ou binário compilado), as migrations já rodam automaticamente — o CLI é útil para operação manual ou CI.
+
 ## API
 
 ### `POST /quotes`
 
-Calcula a cotação de seguro viagem.
+Calcula a cotação de seguro viagem e persiste o resultado no banco SQLite.
 
 #### Request
 
@@ -186,6 +226,16 @@ Retornado quando o JSON é inválido ou os dados não passam na validação:
 }
 ```
 
+#### Response `500 Internal Server Error`
+
+Retornado quando o cálculo é válido, mas a persistência no banco falha:
+
+```json
+{
+  "erro": "falha ao salvar cotação"
+}
+```
+
 ## Pré-requisitos
 
 - [Go](https://go.dev/dl/) 1.26 ou superior instalado
@@ -216,7 +266,7 @@ go mod download
 go run .
 ```
 
-O servidor sobe em **http://localhost:8080**.
+O servidor sobe em **http://localhost:8080**. Na primeira execução, o diretório `data/` e o arquivo `data/cotacao.db` são criados automaticamente, e as migrations são aplicadas.
 
 ### 4. Compilar binário (opcional)
 
@@ -274,19 +324,27 @@ sequenceDiagram
     participant Cliente
     participant Handler
     participant Service
+    participant Repository
+    participant SQLite
 
     Cliente->>Handler: POST /quotes (JSON)
     Handler->>Handler: Valida JSON (ShouldBindJSON)
     Handler->>Service: CalculateQuote(request)
+    Service->>Service: Valida destino, datas e viajantes
     Service->>Service: Calcula dias cobrados
     Service->>Service: Para cada viajante: idade, tarifa, adicionais
     Service->>Service: Aplica desconto de grupo
     Service-->>Handler: CotacaoResponse
+    Handler->>Repository: Save(request, response)
+    Repository->>SQLite: INSERT em transação (quotes, viajantes, adicionais, avisos)
+    SQLite-->>Repository: quote_id
+    Repository-->>Handler: OK
     Handler-->>Cliente: 200 OK (JSON)
 ```
 
 ## Observações
 
-- Não há autenticação nem persistência de dados; cada requisição é processada de forma independente.
-- Logs de requisição são impressos no console pelo handler (`fmt.Printf`).
+- Cada cotação bem-sucedida é persistida em SQLite; o arquivo `data/cotacao.db` está no `.gitignore`.
+- Não há autenticação; o endpoint é público.
+- Logs de cotações salvas são impressos no console pelo handler (`fmt.Printf`).
 - O modo padrão do Gin (`gin.Default()`) inclui middleware de log e recuperação de panics.
